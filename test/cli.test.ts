@@ -36,3 +36,53 @@ test('the CLI explains a missing file', () => {
   assert.equal(run.status, 2);
   assert.match(run.stderr, /Could not read/);
 });
+
+test('--require passes a message that meets the bar', () => {
+  const run = spawnSync(
+    process.execPath,
+    [cli, path.join(FIXTURES, 'dkim-signed.eml'), '--fixtures', path.join(FIXTURES, 'dns.json'), '--require', 'trusted'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /Verdict: trusted/);
+});
+
+test('--require fails a message that does not meet the bar', () => {
+  const run = spawnSync(
+    process.execPath,
+    [cli, path.join(FIXTURES, 'smime-signed.eml'), '--fixtures', path.join(FIXTURES, 'dns.json'), '--require', 'trusted'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 3, run.stderr);
+  assert.match(run.stderr, /Verdict suspicious does not meet --require trusted/);
+});
+
+test('--require still prints the report it rejects', () => {
+  const run = spawnSync(
+    process.execPath,
+    [cli, path.join(FIXTURES, 'smime-signed.eml'), '--fixtures', path.join(FIXTURES, 'dns.json'), '--json', '--require', 'trusted'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 3, run.stderr);
+  const report = JSON.parse(run.stdout) as { verdict: string };
+  assert.equal(report.verdict, 'suspicious');
+});
+
+test('--require accepts the lowest bar', () => {
+  const run = spawnSync(
+    process.execPath,
+    [cli, path.join(FIXTURES, 'smime-signed.eml'), '--fixtures', path.join(FIXTURES, 'dns.json'), '--require', 'suspicious'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 0, run.stderr);
+});
+
+test('--require rejects a verdict that is not a verdict', () => {
+  const run = spawnSync(
+    process.execPath,
+    [cli, path.join(FIXTURES, 'dkim-signed.eml'), '--fixtures', path.join(FIXTURES, 'dns.json'), '--require', 'probably'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /--require expects one of trusted, unverified, suspicious/);
+});

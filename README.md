@@ -62,7 +62,20 @@ Options:
 --helo <name>       HELO name, used when the envelope sender is empty.
 --fixtures <file>   DNS answers as JSON instead of real lookups (see test/fixtures/dns.json).
 --json              Print the full report as JSON.
+--require <verdict> Exit 3 unless the verdict is at least trusted, unverified or suspicious.
 ```
+
+`--require` turns the report into a gate. `--require trusted` exits 0 only for a message whose
+From domain authorised it, and 3 for anything else, so a pipeline can reject what it cannot
+vouch for:
+
+```bash
+email-security-analyzer incoming.eml --require trusted || mv incoming.eml quarantine/
+```
+
+The report is printed either way; only the exit status changes. The order is
+`trusted` < `unverified` < `suspicious`, so `--require unverified` still rejects a message that
+failed the domain's own policy but accepts one that could not be checked at all.
 
 SPF is about the SMTP envelope, and the envelope is not part of the message. If the message has
 no `Return-Path` header and you do not pass `--sender`, email-security-analyzer says SPF could not be evaluated

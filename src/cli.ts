@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { analyzeEmail } from './analyze.js';
 import { FixtureResolver, type FixtureData } from './dns/resolver.js';
-import type { AnalysisReport } from './types.js';
+import type { AnalysisReport, Verdict } from './types.js';
 
 const USAGE = `email-security-analyzer - check an email's authentication and signature
 
@@ -16,10 +16,13 @@ Options:
   --helo <name>         HELO name, used when the envelope sender is empty.
   --fixtures <file>     DNS answers as JSON, instead of real lookups. Useful offline.
   --json                Print the full report as JSON.
+  --require <verdict>   Exit 3 unless the verdict is at least <verdict>: trusted,
+                        unverified or suspicious. For gating in a pipeline.
   --help                Show this text.
   --version             Show the version.
 
-Exit status: 0 always when the message could be analysed, 2 on a usage or read error.
+Exit status: 0 when the message could be analysed, 3 when --require is not met,
+2 on a usage or read error.
 `;
 
 interface CliOptions {
@@ -29,6 +32,21 @@ interface CliOptions {
   helo?: string;
   fixtures?: string;
   json: boolean;
+  require?: Verdict;
+}
+
+/** Worst verdict wins: a suspicious message is worse than one that could not be checked. */
+const VERDICT_SEVERITY: Record<Verdict, number> = { trusted: 0, unverified: 1, suspicious: 2 };
+
+const VERDICT_NAMES: Verdict[] = ['trusted', 'unverified', 'suspicious'];
+
+function parseRequiredVerdict(value: string | undefined): Verdict {
+  const verdict = VERDICT_NAMES.find((name) => name === value);
+  if (!verdict) {
+    process.stderr.write(`--require expects one of ${VERDICT_NAMES.join(', ')}, not "${value ?? ''}"\n\n${USAGE}`);
+    process.exit(2);
+  }
+  return verdict;
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -50,6 +68,9 @@ function parseArgs(argv: string[]): CliOptions {
         break;
       case '--json':
         options.json = true;
+        break;
+      case '--require':
+        options.require = parseRequiredVerdict(argv[++i]);
         break;
       case '--help':
       case '-h':
@@ -134,6 +155,11 @@ async function main(): Promise<void> {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
     printReport(report);
+  }
+
+  if (options.require && VERDICT_SEVERITY[report.verdict] > VERDICT_SEVERITY[options.require]) {
+    process.stderr.write(`Verdict ${report.verdict} does not meet --require ${options.require}\n`);
+    process.exitCode = 3;
   }
 }
 
