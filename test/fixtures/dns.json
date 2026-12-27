@@ -1,0 +1,134 @@
+{
+  "txt": {
+    "example.org": [
+      "v=spf1 ip4:203.0.113.0/24 a:mail.example.org ~all"
+    ],
+    "sel1._domainkey.example.org": [
+      "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArKgFLxFv0ldljl01VJOol/S9tz1i1CqZg2W1jKVL51ni9vynJcjFazqdcybHSMtvsD1Q9tQ+v59YfmaJA9wTcFpyc0EAdFknApdtyssjoyBIt83pvj+P+kZLR7fcv2H3niCoXUBr0zQCNlGUYHRaaBjFuTJqpoYnveCKy7/FCEvd38TNTadWWGf97ZDtz5ud2l4a/j8/D91uOcc4UgBa6sm9bD9wC89PYQzpQ34WpMv9GNKbpRnpUMF2x5qsYdkiZHC0G/i3NMEiVX6rUn2emYXjiqU0ESgzjYrXSwra7X6r5ukpyFT/oSxPI14Bia5HrBAMrehFwQlLysDsJ4kZQwIDAQAB"
+    ],
+    "_dmarc.example.org": [
+      "v=DMARC1; p=reject; rua=mailto:dmarc@example.org"
+    ],
+    "example.net": [
+      "v=spf1 -all"
+    ],
+    "_dmarc.example.net": [
+      "v=DMARC1; p=none"
+    ],
+    "spf-only.example": [
+      "v=spf1 include:_spf.example.org -all"
+    ],
+    "_spf.example.org": [
+      "v=spf1 ip4:198.51.100.0/24 -all"
+    ],
+    "_dmarc.spf-only.example": [
+      "v=DMARC1; p=quarantine; aspf=s; adkim=s"
+    ],
+    "strict.example": [
+      "v=spf1 ip4:203.0.113.0/24 -all"
+    ],
+    "_dmarc.strict.example": [
+      "v=DMARC1; p=reject; aspf=s; adkim=s"
+    ],
+    "multi.example": [
+      "v=spf1 ip4:203.0.113.0/24 -all",
+      "v=spf1 -all"
+    ],
+    "broken.example": [
+      "v=spf1 ip4:203.0.113.0/24 nowhere:foo -all"
+    ],
+    "loop1.example": [
+      "v=spf1 include:loop2.example -all"
+    ],
+    "loop2.example": [
+      "v=spf1 include:loop3.example -all"
+    ],
+    "loop3.example": [
+      "v=spf1 include:loop4.example -all"
+    ],
+    "loop4.example": [
+      "v=spf1 include:loop5.example -all"
+    ],
+    "loop5.example": [
+      "v=spf1 include:loop6.example -all"
+    ],
+    "loop6.example": [
+      "v=spf1 include:loop7.example -all"
+    ],
+    "loop7.example": [
+      "v=spf1 include:loop8.example -all"
+    ],
+    "loop8.example": [
+      "v=spf1 include:loop9.example -all"
+    ],
+    "loop9.example": [
+      "v=spf1 include:loop10.example -all"
+    ],
+    "loop10.example": [
+      "v=spf1 include:loop11.example -all"
+    ],
+    "loop11.example": [
+      "v=spf1 include:loop12.example -all"
+    ],
+    "mx.example": [
+      "v=spf1 mx -all"
+    ],
+    "v6.example": [
+      "v=spf1 ip6:2001:db8::/32 -all"
+    ],
+    "void.example": [
+      "v=spf1 a:nothing1.example a:nothing2.example a:nothing3.example -all"
+    ],
+    "redirect.example": [
+      "v=spf1 redirect=_spf.example.org"
+    ],
+    "loop12.example": [
+      "v=spf1 -all"
+    ],
+    "_dmarc.example.com": [
+      "v=DMARC1; p=reject; sp=quarantine"
+    ],
+    "_dmarc.multi.example": [
+      "v=DMARC1; p=reject",
+      "v=DMARC1; p=none"
+    ],
+    "_dmarc.broken.example": [
+      "v=DMARC1; p=sometimes"
+    ],
+    "_dmarc.redirect.example": [
+      "v=DMARC1; p=quarantine; adkim=s; aspf=s; pct=50"
+    ]
+  },
+  "a": {
+    "mail.example.org": [
+      "203.0.113.10"
+    ],
+    "mx.example": [
+      "203.0.113.20"
+    ],
+    "example.org": [
+      "203.0.113.10"
+    ],
+    "v6.example": [
+      "203.0.113.30"
+    ]
+  },
+  "aaaa": {
+    "v6.example": [
+      "2001:db8::1"
+    ]
+  },
+  "mx": {
+    "mx.example": [
+      {
+        "priority": 10,
+        "exchange": "mail.example.org"
+      }
+    ]
+  },
+  "ptr": {
+    "203.0.113.10": [
+      "mail.example.org"
+    ]
+  }
+}
