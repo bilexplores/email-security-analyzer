@@ -4,7 +4,7 @@
       "v=spf1 ip4:203.0.113.0/24 a:mail.example.org ~all"
     ],
     "sel1._domainkey.example.org": [
-      "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArKgFLxFv0ldljl01VJOol/S9tz1i1CqZg2W1jKVL51ni9vynJcjFazqdcybHSMtvsD1Q9tQ+v59YfmaJA9wTcFpyc0EAdFknApdtyssjoyBIt83pvj+P+kZLR7fcv2H3niCoXUBr0zQCNlGUYHRaaBjFuTJqpoYnveCKy7/FCEvd38TNTadWWGf97ZDtz5ud2l4a/j8/D91uOcc4UgBa6sm9bD9wC89PYQzpQ34WpMv9GNKbpRnpUMF2x5qsYdkiZHC0G/i3NMEiVX6rUn2emYXjiqU0ESgzjYrXSwra7X6r5ukpyFT/oSxPI14Bia5HrBAMrehFwQlLysDsJ4kZQwIDAQAB"
+      "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvyLx/BzRRsPQ0ErJk0p16H4wOb+qkVJAQx1OHaMpS8cd8qdrffKIvnduNtAq4A/pl2Egk2Yxt0vEASVDeUWAB5t3ay0hfF3c7hMu5OeF5hQONFPMQBPENsgmw7ZwFfGZkbYDZl1GvPdOg5/9EvVwkUfHCKiVSor3IShsZOziqmWD6NfwmdxAyEfFAFPshdJ+EvBZG3nDNp7ALDgUuoTV3EjX8afsTtFVw85k1bx/mFI9fMoBTpWFmHNkoAp8iMpeKSTFCMAd1zCIwmvtxzSr4hsoWaniLsjJB1bX9GT8ITAj4mkprMCpA+0ueaBIAbu+VTVW9nGi62qLHLRiR8If7QIDAQAB"
     ],
     "_dmarc.example.org": [
       "v=DMARC1; p=reject; rua=mailto:dmarc@example.org"
@@ -29,6 +29,19 @@
     ],
     "_dmarc.strict.example": [
       "v=DMARC1; p=reject; aspf=s; adkim=s"
+    ],
+    "_dmarc.example.com": [
+      "v=DMARC1; p=reject; sp=quarantine"
+    ],
+    "_dmarc.multi.example": [
+      "v=DMARC1; p=reject",
+      "v=DMARC1; p=none"
+    ],
+    "_dmarc.broken.example": [
+      "v=DMARC1; p=sometimes"
+    ],
+    "_dmarc.redirect.example": [
+      "v=DMARC1; p=quarantine; adkim=s; aspf=s; pct=50"
     ],
     "multi.example": [
       "v=spf1 ip4:203.0.113.0/24 -all",
@@ -70,6 +83,9 @@
     "loop11.example": [
       "v=spf1 include:loop12.example -all"
     ],
+    "loop12.example": [
+      "v=spf1 -all"
+    ],
     "mx.example": [
       "v=spf1 mx -all"
     ],
@@ -81,22 +97,6 @@
     ],
     "redirect.example": [
       "v=spf1 redirect=_spf.example.org"
-    ],
-    "loop12.example": [
-      "v=spf1 -all"
-    ],
-    "_dmarc.example.com": [
-      "v=DMARC1; p=reject; sp=quarantine"
-    ],
-    "_dmarc.multi.example": [
-      "v=DMARC1; p=reject",
-      "v=DMARC1; p=none"
-    ],
-    "_dmarc.broken.example": [
-      "v=DMARC1; p=sometimes"
-    ],
-    "_dmarc.redirect.example": [
-      "v=DMARC1; p=quarantine; adkim=s; aspf=s; pct=50"
     ]
   },
   "a": {

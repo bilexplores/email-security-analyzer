@@ -1,4 +1,4 @@
-# mailprobe
+# email-security-analyzer
 
 An email authentication analyser for Node. Given a raw message, it evaluates SPF, DKIM and
 DMARC with real DNS lookups, verifies S/MIME signatures and certificate chains, and explains in
@@ -31,8 +31,8 @@ node dist/src/cli.js message.eml
 Or after `npm link`:
 
 ```bash
-mailprobe message.eml
-cat message.eml | mailprobe -
+email-security-analyzer message.eml
+cat message.eml | email-security-analyzer -
 ```
 
 Example, using the bundled fixture and its recorded DNS answers:
@@ -65,13 +65,13 @@ Options:
 ```
 
 SPF is about the SMTP envelope, and the envelope is not part of the message. If the message has
-no `Return-Path` header and you do not pass `--sender`, mailprobe says SPF could not be evaluated
+no `Return-Path` header and you do not pass `--sender`, email-security-analyzer says SPF could not be evaluated
 instead of guessing from the From line.
 
 ## Library
 
 ```ts
-import { analyzeEmail, NodeResolver, FixtureResolver } from 'mailprobe';
+import { analyzeEmail, NodeResolver, FixtureResolver } from 'email-security-analyzer';
 
 const report = await analyzeEmail(rawMessage, {
   resolver: new NodeResolver(),   // or a FixtureResolver for offline use

@@ -71,7 +71,7 @@ PY
 
 # --- S/MIME: a throwaway CA and leaf certificate, then OpenSSL signs the message.
 openssl req -x509 -newkey rsa:2048 -keyout "$WORK/ca.key" -out "$WORK/ca.pem" -days 3650 -nodes \
-  -subj "/CN=Mailprobe Fixture CA/O=Mailprobe Test Fixtures" 2>/dev/null
+  -subj "/CN=Email Security Analyzer Fixture CA/O=Email Security Analyzer Test Fixtures" 2>/dev/null
 openssl req -newkey rsa:2048 -keyout "$WORK/leaf.key" -out "$WORK/leaf.csr" -nodes \
   -subj "/CN=Alice Example/emailAddress=alice@example.org/O=Example Org" 2>/dev/null
 cat > "$WORK/leaf.ext" <<'EXT'

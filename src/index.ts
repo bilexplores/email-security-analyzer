@@ -1,4 +1,4 @@
-/** mailprobe: email authentication and S/MIME analysis with plain-language explanations. */
+/** email-security-analyzer: email authentication and S/MIME analysis with plain-language explanations. */
 
 export { analyzeEmail, FixtureResolver, type AnalyzeOptions, type FixtureData } from './analyze.js';
 export type {

@@ -4,11 +4,11 @@ import { analyzeEmail } from './analyze.js';
 import { FixtureResolver, type FixtureData } from './dns/resolver.js';
 import type { AnalysisReport } from './types.js';
 
-const USAGE = `mailprobe - check an email's authentication and signature
+const USAGE = `email-security-analyzer - check an email's authentication and signature
 
 Usage:
-  mailprobe <message.eml> [options]
-  cat message.eml | mailprobe - [options]
+  email-security-analyzer <message.eml> [options]
+  cat message.eml | email-security-analyzer - [options]
 
 Options:
   --ip <address>        Client IP that delivered the message. Default: read from Received.
@@ -138,6 +138,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(`mailprobe failed: ${(error as Error).stack ?? String(error)}\n`);
+  process.stderr.write(`email-security-analyzer failed: ${(error as Error).stack ?? String(error)}\n`);
   process.exit(1);
 });

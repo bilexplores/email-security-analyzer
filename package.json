@@ -1,5 +1,5 @@
 {
-  "name": "mailprobe",
+  "name": "email-security-analyzer",
   "version": "0.1.0",
   "description": "Analyse an email's authentication: SPF, DKIM, DMARC and S/MIME, with plain-language explanations.",
   "license": "MIT",
@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "bin": {
-    "mailprobe": "./dist/src/cli.js"
+    "email-security-analyzer": "./dist/src/cli.js"
   },
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
