@@ -1,0 +1,347 @@
+import type { Resolver } from '../dns/resolver.js';
+import { DnsTemporaryError } from '../dns/resolver.js';
+import type { SpfResult, SpfStatus } from '../types.js';
+import { ipInNetwork, isIpv4, isIpv6 } from './ip.js';
+import {
+  parseSpfRecord,
+  selectSpfRecord,
+  senderDomain,
+  SpfSyntaxError,
+  type Mechanism,
+  type SpfRecord,
+} from './record.js';
+
+/** RFC 7208 section 4.6.4: at most 10 DNS-querying mechanisms and at most 2 void lookups. */
+const MAX_LOOKUPS = 10;
+const MAX_VOID_LOOKUPS = 2;
+const MAX_MX = 10;
+const MAX_DEPTH = 10;
+
+class SpfLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SpfLimitError';
+  }
+}
+
+interface State {
+  lookups: number;
+  voidLookups: number;
+}
+
+interface DomainOutcome {
+  result: SpfStatus;
+  record?: string;
+  matched?: string;
+  explanation: string;
+}
+
+interface MechanismOutcome {
+  matched: boolean;
+  error?: 'temperror' | 'permerror';
+  note?: string;
+}
+
+export interface SpfEvaluationOptions {
+  /** The connecting client IP. SPF is about the IP, not about the headers. */
+  ip: string;
+  /** Envelope sender (MAIL FROM). Empty string means a null reverse-path. */
+  sender: string;
+  /** HELO/EHLO name, used when the sender is null. */
+  helo: string;
+  resolver: Resolver;
+}
+
+function countLookup(state: State): void {
+  state.lookups += 1;
+  if (state.lookups > MAX_LOOKUPS) {
+    throw new SpfLimitError(`SPF evaluation needed more than ${MAX_LOOKUPS} DNS lookups`);
+  }
+}
+
+function countVoid(state: State): void {
+  state.voidLookups += 1;
+  if (state.voidLookups > MAX_VOID_LOOKUPS) {
+    throw new SpfLimitError(`SPF evaluation exceeded ${MAX_VOID_LOOKUPS} void DNS lookups`);
+  }
+}
+
+async function resolveAddresses(
+  resolver: Resolver,
+  name: string,
+  want6: boolean,
+): Promise<{ v4: string[]; v6: string[] }> {
+  const v4 = await resolver.a(name);
+  const v6 = want6 ? await resolver.aaaa(name) : [];
+  return { v4, v6 };
+}
+
+async function matchMechanism(
+  mechanism: Mechanism,
+  domain: string,
+  ip: string,
+  resolver: Resolver,
+  state: State,
+  depth: number,
+): Promise<MechanismOutcome> {
+  const target = (mechanism.value || domain).toLowerCase().replace(/\.$/, '');
+  const want6 = isIpv6(ip);
+
+  switch (mechanism.name) {
+    case 'all':
+      return { matched: true };
+
+    case 'ip4':
+      if (!isIpv4(ip)) return { matched: false };
+      return { matched: ipInNetwork(ip, mechanism.value ?? '', mechanism.cidr4, undefined) };
+
+    case 'ip6':
+      if (!isIpv6(ip)) return { matched: false };
+      return { matched: ipInNetwork(ip, mechanism.value ?? '', undefined, mechanism.cidr6) };
+
+    case 'a': {
+      countLookup(state);
+      const { v4, v6 } = await resolveAddresses(resolver, target, want6);
+      if (v4.length === 0 && v6.length === 0) countVoid(state);
+      const hit4 = v4.some((address) => ipInNetwork(ip, address, mechanism.cidr4 ?? 32, undefined));
+      const hit6 = v6.some((address) => ipInNetwork(ip, address, undefined, mechanism.cidr6 ?? 128));
+      return { matched: hit4 || hit6 };
+    }
+
+    case 'mx': {
+      countLookup(state);
+      const records = await resolver.mx(target);
+      if (records.length === 0) {
+        countVoid(state);
+        return { matched: false };
+      }
+      const sorted = [...records].sort((a, b) => a.priority - b.priority).slice(0, MAX_MX);
+      for (const record of sorted) {
+        countLookup(state);
+        const { v4, v6 } = await resolveAddresses(resolver, record.exchange, want6);
+        if (v4.length === 0 && v6.length === 0) countVoid(state);
+        if (v4.some((address) => ipInNetwork(ip, address, mechanism.cidr4 ?? 32, undefined))) {
+          return { matched: true, note: `MX host ${record.exchange} resolves to the sending address` };
+        }
+        if (v6.some((address) => ipInNetwork(ip, address, undefined, mechanism.cidr6 ?? 128))) {
+          return { matched: true, note: `MX host ${record.exchange} resolves to the sending address` };
+        }
+      }
+      return { matched: false };
+    }
+
+    case 'ptr': {
+      countLookup(state);
+      const names = await resolver.ptr(ip);
+      if (names.length === 0) {
+        countVoid(state);
+        return { matched: false };
+      }
+      for (const name of names) {
+        if (!(name === target || name.endsWith(`.${target}`))) continue;
+        countLookup(state);
+        const { v4, v6 } = await resolveAddresses(resolver, name, want6);
+        if (v4.length === 0 && v6.length === 0) countVoid(state);
+        if (v4.includes(ip) || v6.includes(ip)) {
+          return { matched: true, note: `reverse DNS name ${name} resolves back to ${ip}` };
+        }
+      }
+      return { matched: false };
+    }
+
+    case 'exists': {
+      countLookup(state);
+      const addresses = await resolver.a(target);
+      if (addresses.length === 0) countVoid(state);
+      return { matched: addresses.length > 0 };
+    }
+
+    case 'include': {
+      countLookup(state);
+      const included = await checkDomain(target, ip, resolver, state, depth + 1);
+      if (included.result === 'pass') return { matched: true, note: `${target} passed its own SPF check` };
+      if (included.result === 'temperror') return { matched: false, error: 'temperror', note: included.explanation };
+      if (included.result === 'none' || included.result === 'permerror') {
+        return { matched: false, error: 'permerror', note: included.explanation };
+      }
+      return { matched: false };
+    }
+
+    default:
+      return { matched: false };
+  }
+}
+
+const QUALIFIER_STATUS: Record<string, SpfStatus> = {
+  '+': 'pass',
+  '-': 'fail',
+  '~': 'softfail',
+  '?': 'neutral',
+};
+
+async function checkDomain(
+  domain: string,
+  ip: string,
+  resolver: Resolver,
+  state: State,
+  depth: number,
+): Promise<DomainOutcome> {
+  if (depth > MAX_DEPTH) {
+    throw new SpfLimitError('SPF include/redirect chain is too deep');
+  }
+
+  let txtRecords: string[][];
+  try {
+    txtRecords = await resolver.txt(domain);
+  } catch (error) {
+    if (error instanceof DnsTemporaryError) {
+      return { result: 'temperror', explanation: `DNS lookup for ${domain} failed temporarily (${error.code}).` };
+    }
+    throw error;
+  }
+
+  const { record, multiple } = selectSpfRecord(txtRecords);
+  if (multiple) {
+    return {
+      result: 'permerror',
+      explanation: `${domain} publishes more than one SPF record, which is a permanent error.`,
+    };
+  }
+  if (!record) {
+    return { result: 'none', explanation: `${domain} publishes no SPF record.` };
+  }
+
+  let parsed: SpfRecord;
+  try {
+    parsed = parseSpfRecord(record);
+  } catch (error) {
+    if (error instanceof SpfSyntaxError) {
+      return {
+        result: 'permerror',
+        record,
+        explanation: `The SPF record for ${domain} is invalid: ${error.message}.`,
+      };
+    }
+    throw error;
+  }
+
+  for (const mechanism of parsed.mechanisms) {
+    let outcome: MechanismOutcome;
+    try {
+      outcome = await matchMechanism(mechanism, domain, ip, resolver, state, depth);
+    } catch (error) {
+      if (error instanceof DnsTemporaryError) {
+        return { result: 'temperror', record, explanation: `DNS lookup failed temporarily (${error.code}) while evaluating "${mechanism.raw}".` };
+      }
+      throw error;
+    }
+    if (outcome.error === 'temperror') {
+      return { result: 'temperror', record, explanation: outcome.note ?? 'A nested SPF check failed temporarily.' };
+    }
+    if (outcome.error === 'permerror') {
+      return { result: 'permerror', record, explanation: outcome.note ?? 'A nested SPF check failed permanently.' };
+    }
+    if (!outcome.matched) continue;
+
+    const status = QUALIFIER_STATUS[mechanism.qualifier] ?? 'neutral';
+    const note = outcome.note ? ` (${outcome.note})` : '';
+    return {
+      result: status,
+      record,
+      matched: mechanism.raw,
+      explanation: `${ip} matched "${mechanism.raw}" in ${domain}'s SPF record${note}, so the result is ${status}.`,
+    };
+  }
+
+  if (parsed.redirect) {
+    countLookup(state);
+    const redirected = await checkDomain(parsed.redirect, ip, resolver, state, depth + 1);
+    if (redirected.result === 'none') {
+      return {
+        result: 'permerror',
+        record,
+        explanation: `${domain} redirects to ${parsed.redirect}, which publishes no SPF record.`,
+      };
+    }
+    return {
+      result: redirected.result,
+      record,
+      matched: redirected.matched,
+      explanation: `${domain}'s record has no matching mechanism and redirects to ${parsed.redirect}: ${redirected.explanation}`,
+    };
+  }
+
+  return {
+    result: 'neutral',
+    record,
+    explanation: `${domain}'s SPF record has no mechanism that matches ${ip} and no redirect, so the result is neutral.`,
+  };
+}
+
+/** Evaluate SPF for one message: which policy applies, and does this client IP pass it? */
+export async function evaluateSpf(options: SpfEvaluationOptions): Promise<SpfResult> {
+  const ip = options.ip.trim();
+  const sender = options.sender.trim();
+  const helo = options.helo.trim().replace(/\.$/, '');
+  const identity: 'mailfrom' | 'helo' = sender === '' ? 'helo' : 'mailfrom';
+  const domain = identity === 'helo' ? helo.toLowerCase() : senderDomain(sender);
+  const state: State = { lookups: 0, voidLookups: 0 };
+
+  const base = {
+    domain,
+    identity,
+    ip,
+    helo,
+    dnsLookups: 0,
+    errors: [] as string[],
+  };
+
+  if (!ip || (!isIpv4(ip) && !isIpv6(ip))) {
+    return {
+      ...base,
+      status: 'none',
+      explanation: ip
+        ? `"${ip}" is not a valid IP address, so SPF cannot be evaluated.`
+        : 'No sending IP address was supplied, so SPF cannot be evaluated.',
+    };
+  }
+  if (!domain) {
+    return {
+      ...base,
+      status: 'none',
+      explanation: 'Neither the envelope sender nor the HELO name has a domain, so there is no policy to look up.',
+    };
+  }
+
+  try {
+    const outcome = await checkDomain(domain, ip, options.resolver, state, 0);
+    return {
+      ...base,
+      status: outcome.result,
+      record: outcome.record,
+      matchedMechanism: outcome.matched,
+      dnsLookups: state.lookups,
+      explanation: outcome.explanation,
+    };
+  } catch (error) {
+    if (error instanceof SpfLimitError) {
+      return {
+        ...base,
+        status: 'permerror',
+        dnsLookups: state.lookups,
+        explanation: error.message,
+        errors: [error.message],
+      };
+    }
+    if (error instanceof DnsTemporaryError) {
+      return {
+        ...base,
+        status: 'temperror',
+        dnsLookups: state.lookups,
+        explanation: `DNS lookup failed temporarily (${error.code}).`,
+        errors: [error.message],
+      };
+    }
+    throw error;
+  }
+}
