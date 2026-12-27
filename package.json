@@ -1,0 +1,30 @@
+{
+  "name": "mailprobe",
+  "version": "0.1.0",
+  "description": "Analyse an email's authentication: SPF, DKIM, DMARC and S/MIME, with plain-language explanations.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "mailprobe": "./dist/src/cli.js"
+  },
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "files": [
+    "dist/src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "cli": "node dist/src/cli.js",
+    "live-check": "npm run build && node dist/scripts/live-check.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
