@@ -1,5 +1,7 @@
 # email-security-analyzer
 
+[![CI](https://github.com/bilexplores/email-security-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/bilexplores/email-security-analyzer/actions/workflows/ci.yml)
+
 An email authentication analyser for Node. Given a raw message, it evaluates SPF, DKIM and
 DMARC with real DNS lookups, verifies S/MIME signatures and certificate chains, and explains in
 plain language what passed, what failed and why.
