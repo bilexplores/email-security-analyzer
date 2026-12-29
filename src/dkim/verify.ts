@@ -8,6 +8,8 @@ import { canonicalizeBody, canonicalizeHeader } from './canonicalize.js';
 
 export interface DkimOptions {
   resolver: Resolver;
+  /** Verification time, for the x= expiration tag. Defaults to now. */
+  now?: Date;
 }
 
 class DkimError extends Error {
@@ -39,6 +41,19 @@ export function parseDkimTags(value: string): SignatureTags {
     tags[name] = name === 'b' || name === 'bh' || name === 'p' ? raw.replace(/\s+/g, '') : raw.replace(/\s+/g, ' ');
   }
   return tags;
+}
+
+/** t= and x= are unsigned decimal seconds since the epoch (RFC 6376 section 3.5). */
+function parseTimestampTag(value: string | undefined, name: 't' | 'x'): number | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (!/^\d+$/.test(value)) {
+    throw new DkimError(`The ${name}= tag "${value}" is not a whole number of seconds since the epoch.`, 'permerror');
+  }
+  const seconds = Number(value);
+  if (!Number.isSafeInteger(seconds)) {
+    throw new DkimError(`The ${name}= tag "${value}" is out of range.`, 'permerror');
+  }
+  return seconds;
 }
 
 /** Remove the value of the b= tag, as required before hashing the DKIM-Signature header itself. */
@@ -137,7 +152,7 @@ async function fetchKeyRecord(
   return { error: { kind: 'permerror', message: `No usable DKIM key found at ${name}.` } };
 }
 
-async function verifyOne(message: ParsedMessage, header: Header, resolver: Resolver): Promise<DkimResult> {
+async function verifyOne(message: ParsedMessage, header: Header, resolver: Resolver, now: Date): Promise<DkimResult> {
   const tags = parseDkimTags(header.rawValue.replace(/\r?\n[ \t]+/g, ' '));
   const signedHeaderNames = (tags.h ?? '')
     .split(':')
@@ -189,6 +204,21 @@ async function verifyOne(message: ParsedMessage, header: Header, resolver: Resol
     return fail('permerror', `Unsupported body canonicalization "${canonicalization[1]}".`);
   }
   result.canonicalization = `${headerMode}/${bodyMode}`;
+
+  let signedAt: number | undefined;
+  let expiresAt: number | undefined;
+  try {
+    signedAt = parseTimestampTag(tags.t, 't');
+    expiresAt = parseTimestampTag(tags.x, 'x');
+  } catch (error) {
+    if (error instanceof DkimError) return fail(error.kind, error.message);
+    throw error;
+  }
+  if (signedAt !== undefined) result.signedAt = new Date(signedAt * 1000).toISOString();
+  if (expiresAt !== undefined) result.expiresAt = new Date(expiresAt * 1000).toISOString();
+  if (signedAt !== undefined && expiresAt !== undefined && expiresAt < signedAt) {
+    return fail('permerror', `The signature expires (x=${expiresAt}) before it was made (t=${signedAt}).`);
+  }
 
   if (tags.i) {
     const identityDomain = tags.i.slice(tags.i.lastIndexOf('@') + 1).toLowerCase();
@@ -260,6 +290,13 @@ async function verifyOne(message: ParsedMessage, header: Header, resolver: Resol
     );
   }
 
+  if (expiresAt !== undefined && now.getTime() >= expiresAt * 1000) {
+    return fail(
+      'fail',
+      `The signature is valid but it expired on ${new Date(expiresAt * 1000).toISOString()}; RFC 6376 says a verifier must not treat it as valid after that time.`,
+    );
+  }
+
   result.status = 'pass';
   const testing = keyRecord.testing ? ' The domain marks this key as testing (t=y).' : '';
   result.explanation = `The DKIM signature from ${result.domain} (selector ${result.selector}) is valid: the body hash matches and the ${keyKind === 'ed25519' ? 'Ed25519' : 'RSA'} signature over ${signedHeaderNames.length} signed headers verifies.${testing}`;
@@ -271,7 +308,7 @@ export async function verifyDkim(message: ParsedMessage, options: DkimOptions): 
   const signatures = message.headers.filter((header) => header.name.toLowerCase() === 'dkim-signature');
   const results: DkimResult[] = [];
   for (const header of signatures) {
-    results.push(await verifyOne(message, header, options.resolver));
+    results.push(await verifyOne(message, header, options.resolver, options.now ?? new Date()));
   }
   return results;
 }

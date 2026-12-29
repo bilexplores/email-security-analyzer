@@ -21,6 +21,10 @@ interface SignOptions {
   bodyMode?: 'simple' | 'relaxed';
   length?: number;
   signedHeaders?: string[];
+  /** t= tag, in seconds since the epoch. */
+  timestamp?: number;
+  /** x= tag, in seconds since the epoch. A string is written verbatim to test a malformed tag. */
+  expires?: number | string;
 }
 
 /** Sign a message the way a signer would, so verification can be tested from both ends. */
@@ -37,7 +41,9 @@ function signMessage(message: string, key: KeyObject, options: SignOptions = {})
   const bodyHash = createHash('sha256').update(body).digest('base64');
 
   const lengthTag = options.length !== undefined ? `l=${options.length}; ` : '';
-  const value = `v=1; a=rsa-sha256; c=${headerMode}/${bodyMode}; d=${domain}; s=${selector}; ${lengthTag}h=${signedHeaders.join(':')}; bh=${bodyHash}; b=`;
+  const timestampTag = options.timestamp !== undefined ? `t=${options.timestamp}; ` : '';
+  const expiresTag = options.expires !== undefined ? `x=${options.expires}; ` : '';
+  const value = `v=1; a=rsa-sha256; c=${headerMode}/${bodyMode}; d=${domain}; s=${selector}; ${timestampTag}${expiresTag}${lengthTag}h=${signedHeaders.join(':')}; bh=${bodyHash}; b=`;
 
   const chunks: Buffer[] = [];
   const used = new Map<string, number>();
@@ -168,4 +174,53 @@ test('body canonicalization follows the RFC examples', () => {
   assert.equal(canonicalizeBodyRelaxed(Buffer.from(' a  b \t c \r\n\r\n')).toString('latin1'), ' a b c\r\n');
   assert.equal(canonicalizeHeaderRelaxed('SUBJECT', '  Hello   World  ').toString('latin1'), 'subject:Hello World\r\n');
   assert.equal(canonicalizeHeaderSimple('Subject', ' Hello  World').toString('latin1'), 'Subject: Hello  World\r\n');
+});
+
+const signedAt = 1_800_000_000; // 2027-01-15T08:00:00Z
+
+test('a signature inside its x= window passes and reports the window', async () => {
+  const message = signMessage(plainMessage, privateKey, { timestamp: signedAt, expires: signedAt + 3600 });
+  const [result] = await verifyDkim(parseMessage(message), {
+    resolver: keyResolver,
+    now: new Date((signedAt + 60) * 1000),
+  });
+  assert.equal(result.status, 'pass');
+  assert.equal(result.signedAt, new Date(signedAt * 1000).toISOString());
+  assert.equal(result.expiresAt, new Date((signedAt + 3600) * 1000).toISOString());
+});
+
+test('an expired signature does not pass, even though the signature verifies', async () => {
+  const message = signMessage(plainMessage, privateKey, { timestamp: signedAt, expires: signedAt + 60 });
+  const [result] = await verifyDkim(parseMessage(message), {
+    resolver: keyResolver,
+    now: new Date((signedAt + 61) * 1000),
+  });
+  assert.equal(result.status, 'fail');
+  assert.equal(result.signatureValid, true);
+  assert.equal(result.bodyHashMatch, true);
+  assert.match(result.explanation, /expired on 2027-01-15T08:01:00\.000Z/);
+});
+
+test('a signature with no x= tag is judged on the signature alone', async () => {
+  const message = signMessage(plainMessage, privateKey, { timestamp: signedAt });
+  const [result] = await verifyDkim(parseMessage(message), {
+    resolver: keyResolver,
+    now: new Date((signedAt + 10 * 365 * 24 * 3600) * 1000),
+  });
+  assert.equal(result.status, 'pass');
+  assert.equal(result.expiresAt, undefined);
+});
+
+test('a malformed x= tag is a permanent error', async () => {
+  const message = signMessage(plainMessage, privateKey, { timestamp: signedAt, expires: 'soon' });
+  const [result] = await verifyDkim(parseMessage(message), { resolver: keyResolver });
+  assert.equal(result.status, 'permerror');
+  assert.match(result.explanation, /x= tag "soon" is not a whole number/);
+});
+
+test('an x= earlier than t= is a permanent error', async () => {
+  const message = signMessage(plainMessage, privateKey, { timestamp: signedAt, expires: signedAt - 60 });
+  const [result] = await verifyDkim(parseMessage(message), { resolver: keyResolver });
+  assert.equal(result.status, 'permerror');
+  assert.match(result.explanation, /expires \(x=.*\) before it was made/);
 });

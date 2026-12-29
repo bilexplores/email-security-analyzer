@@ -77,7 +77,7 @@ export async function analyzeEmail(raw: Buffer | string, options: AnalyzeOptions
   const helo = options.helo ?? guessHelo(message);
   const fromDomain = from?.domain ?? '';
 
-  const dkim = await verifyDkim(message, { resolver });
+  const dkim = await verifyDkim(message, { resolver, now: options.now });
 
   let spf: SpfResult;
   if (!senderIp) {

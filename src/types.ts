@@ -44,6 +44,10 @@ export interface DkimResult {
   bodyHashMatch: boolean;
   /** True when the cryptographic signature over the signed headers verifies. */
   signatureValid: boolean;
+  /** The t= tag as an ISO timestamp, when the signer sent one. */
+  signedAt?: string;
+  /** The x= tag as an ISO timestamp, when the signer set an expiration. */
+  expiresAt?: string;
   keyType?: string;
   keyBits?: number;
   signedHeaders: string[];

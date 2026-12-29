@@ -13,7 +13,7 @@ It is a command line tool and a small library. TypeScript, no runtime dependenci
 | Check | What is actually evaluated |
 | --- | --- |
 | SPF | Fetches the sender domain's SPF record and evaluates it for the client IP: `ip4`, `ip6`, `a`, `mx`, `ptr`, `exists`, `include`, `redirect`, qualifiers, CIDR lengths, the 10-lookup limit and the 2-void-lookup limit. |
-| DKIM | Parses every `DKIM-Signature` header, canonicalises the body (simple or relaxed), compares the body hash, rebuilds the signed header set from the `h=` list and verifies the RSA or Ed25519 signature against the key published at `selector._domainkey.domain`. |
+| DKIM | Parses every `DKIM-Signature` header, canonicalises the body (simple or relaxed), compares the body hash, rebuilds the signed header set from the `h=` list and verifies the RSA or Ed25519 signature against the key published at `selector._domainkey.domain`. A signature whose `x=` expiration has passed is reported as a failure even when the cryptography checks out, and `t=` and `x=` are reported in the result. |
 | DMARC | Fetches `_dmarc.<from-domain>`, falls back to the organizational domain, applies `p=`, `sp=`, `pct=`, `adkim=`, `aspf=`, and reports whether SPF or DKIM aligned with the domain a person sees in the From line. |
 | S/MIME | Finds the signed part, parses the PKCS#7 SignedData itself, checks the message digest in the signed attributes, verifies the signature over the signed attributes, builds the certificate chain and checks whether it reaches a root in the trust store. |
 
@@ -102,6 +102,10 @@ console.log(report.summary);          // the reasons, as sentences
 The individual checks are exported too (`evaluateSpf`, `verifyDkim`, `evaluateDmarc`,
 `verifySmime`), as are the parsers (`parseMessage`, `parseMimeEntity`, `parseSpfRecord`,
 `parseDmarcRecord`, `parsePkcs7`), so they can be used on their own.
+
+`x=` is compared against the clock of the machine that runs the check. `analyzeEmail` takes an optional
+`now` for that comparison, which is also what the S/MIME certificate check uses, so a stored message
+can be replayed as of the time it arrived.
 
 A `Resolver` is five methods: `txt`, `a`, `aaaa`, `mx`, `ptr`. Implement it to plug in a cache,
 a DNS-over-HTTPS client, or your own fixtures.
