@@ -12,7 +12,7 @@ It is a command line tool and a small library. TypeScript, no runtime dependenci
 
 | Check | What is actually evaluated |
 | --- | --- |
-| SPF | Fetches the sender domain's SPF record and evaluates it for the client IP: `ip4`, `ip6`, `a`, `mx`, `ptr`, `exists`, `include`, `redirect`, qualifiers, CIDR lengths, the 10-lookup limit and the 2-void-lookup limit. |
+| SPF | Fetches the sender domain's SPF record and evaluates it for the client IP: `ip4`, `ip6`, `a`, `mx`, `ptr`, `exists`, `include`, `redirect`, qualifiers, CIDR lengths, the 10-lookup limit and the 2-void-lookup limit. Macros (`%{d}`, `%{ir}`, `%{l1r-}` and the rest of RFC 7208 section 7) are expanded before every domain lookup, including `%{p}` and the uppercase URL-escaped form. |
 | DKIM | Parses every `DKIM-Signature` header, canonicalises the body (simple or relaxed), compares the body hash, rebuilds the signed header set from the `h=` list and verifies the RSA or Ed25519 signature against the key published at `selector._domainkey.domain`. A signature whose `x=` expiration has passed is reported as a failure even when the cryptography checks out, and `t=` and `x=` are reported in the result. |
 | DMARC | Fetches `_dmarc.<from-domain>`, falls back to the organizational domain, applies `p=`, `sp=`, `pct=`, `adkim=`, `aspf=`, and reports whether SPF or DKIM aligned with the domain a person sees in the From line. |
 | S/MIME | Finds the signed part, parses the PKCS#7 SignedData itself, checks the message digest in the signed attributes, verifies the signature over the signed attributes, builds the certificate chain and checks whether it reaches a root in the trust store. |
@@ -113,8 +113,8 @@ a DNS-over-HTTPS client, or your own fixtures.
 ## What it does not do
 
 - No ARC, no BIMI, no MTA-STS, no TLS-RPT, no DMARC aggregate or forensic report parsing.
-- SPF macros (`%{d}`, `%{i}` and friends) are not expanded; a record that uses them is reported
-  as a permanent error rather than evaluated wrongly. The `exp=` explanation is not fetched.
+- The `exp=` explanation is not fetched, so the `c`, `r` and `t` macros, which RFC 7208 allows
+  only in that text, are reported as a permanent error if a record uses them in a domain spec.
 - DMARC alignment uses a fixed list of common multi-label public suffixes, not the full Public
   Suffix List. An unusual public suffix not in the list is treated as a registrable domain.
 - No DNSSEC validation. Answers are whatever the resolver returns.
@@ -136,6 +136,13 @@ provides. S/MIME needs PKCS#7 parsing, which Node does not expose, so `src/smime
 this does. Unsupported algorithms and structures produce an explicit error rather than a
 plausible-looking wrong answer, and the tests pin the paths that are covered. The benefit is that
 a reader can audit every line that touches a signature, and there is nothing to install.
+
+**Macros are expanded, not guessed at.** RFC 7208 section 7 lets a record build a domain from the
+sender, the client IP or the record's own domain, which is how per-user and per-IP lists are
+published. The expansion follows the RFC's own examples in `test/macro.test.ts`, including the
+digit, reverse and delimiter transformers, the URL-escaped uppercase form and the 253-character
+truncation. A malformed macro is a permanent error, which is what the RFC asks for and is safer
+than treating the mechanism as a miss.
 
 **DNS behind an interface.** The checks never call `dns` directly; they take a `Resolver`. That is
 what lets the tests run offline with recorded answers, and it is why the test suite can assert

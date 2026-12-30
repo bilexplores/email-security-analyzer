@@ -2,6 +2,7 @@ import type { Resolver } from '../dns/resolver.js';
 import { DnsTemporaryError } from '../dns/resolver.js';
 import type { SpfResult, SpfStatus } from '../types.js';
 import { ipInNetwork, isIpv4, isIpv6 } from './ip.js';
+import { expandMacros, hasMacro, MacroError } from './macro.js';
 import {
   parseSpfRecord,
   selectSpfRecord,
@@ -42,6 +43,15 @@ interface MechanismOutcome {
   note?: string;
 }
 
+/** The values a macro can read, minus the domain of the record being evaluated. */
+interface MacroContext {
+  sender: string;
+  local: string;
+  senderDomain: string;
+  ip: string;
+  helo: string;
+}
+
 export interface SpfEvaluationOptions {
   /** The connecting client IP. SPF is about the IP, not about the headers. */
   ip: string;
@@ -76,6 +86,49 @@ async function resolveAddresses(
   return { v4, v6 };
 }
 
+/**
+ * The validated domain name of an IP, for the %{p} macro (RFC 7208 section 5.5): a PTR name whose
+ * own address lookup contains the IP. The record's domain is preferred, then a subdomain of it.
+ */
+async function validatedDomainName(
+  resolver: Resolver,
+  ip: string,
+  domain: string,
+  state: State,
+): Promise<string | undefined> {
+  countLookup(state);
+  const names = await resolver.ptr(ip);
+  if (names.length === 0) {
+    countVoid(state);
+    return undefined;
+  }
+  const validated: string[] = [];
+  for (const name of names) {
+    countLookup(state);
+    const { v4, v6 } = await resolveAddresses(resolver, name, isIpv6(ip));
+    if (v4.length === 0 && v6.length === 0) {
+      countVoid(state);
+      continue;
+    }
+    if (v4.includes(ip) || v6.includes(ip)) validated.push(name.toLowerCase().replace(/\.$/, ''));
+  }
+  if (validated.length === 0) return undefined;
+  return validated.find((name) => name === domain) ?? validated.find((name) => name.endsWith(`.${domain}`)) ?? validated[0];
+}
+
+/** Expand a domain spec, resolving %{p} only when the spec asks for it. */
+async function expandDomainSpec(
+  spec: string,
+  domain: string,
+  resolver: Resolver,
+  state: State,
+  macros: MacroContext,
+): Promise<string> {
+  if (!hasMacro(spec)) return spec.toLowerCase().replace(/\.$/, '');
+  const validatedDomain = /%\{[pP]/.test(spec) ? await validatedDomainName(resolver, macros.ip, domain, state) : undefined;
+  return expandMacros(spec, { ...macros, domain, validatedDomain }).toLowerCase().replace(/\.$/, '');
+}
+
 async function matchMechanism(
   mechanism: Mechanism,
   domain: string,
@@ -83,8 +136,21 @@ async function matchMechanism(
   resolver: Resolver,
   state: State,
   depth: number,
+  macros: MacroContext,
 ): Promise<MechanismOutcome> {
-  const target = (mechanism.value || domain).toLowerCase().replace(/\.$/, '');
+  let target: string;
+  try {
+    target = await expandDomainSpec(mechanism.value || domain, domain, resolver, state, macros);
+  } catch (error) {
+    if (error instanceof MacroError) {
+      return {
+        matched: false,
+        error: 'permerror',
+        note: `The macro in "${mechanism.raw}" could not be expanded: ${error.message}.`,
+      };
+    }
+    throw error;
+  }
   const want6 = isIpv6(ip);
 
   switch (mechanism.name) {
@@ -158,7 +224,7 @@ async function matchMechanism(
 
     case 'include': {
       countLookup(state);
-      const included = await checkDomain(target, ip, resolver, state, depth + 1);
+      const included = await checkDomain(target, ip, resolver, state, depth + 1, macros);
       if (included.result === 'pass') return { matched: true, note: `${target} passed its own SPF check` };
       if (included.result === 'temperror') return { matched: false, error: 'temperror', note: included.explanation };
       if (included.result === 'none' || included.result === 'permerror') {
@@ -185,6 +251,7 @@ async function checkDomain(
   resolver: Resolver,
   state: State,
   depth: number,
+  macros: MacroContext,
 ): Promise<DomainOutcome> {
   if (depth > MAX_DEPTH) {
     throw new SpfLimitError('SPF include/redirect chain is too deep');
@@ -228,7 +295,7 @@ async function checkDomain(
   for (const mechanism of parsed.mechanisms) {
     let outcome: MechanismOutcome;
     try {
-      outcome = await matchMechanism(mechanism, domain, ip, resolver, state, depth);
+      outcome = await matchMechanism(mechanism, domain, ip, resolver, state, depth, macros);
     } catch (error) {
       if (error instanceof DnsTemporaryError) {
         return { result: 'temperror', record, explanation: `DNS lookup failed temporarily (${error.code}) while evaluating "${mechanism.raw}".` };
@@ -255,19 +322,32 @@ async function checkDomain(
 
   if (parsed.redirect) {
     countLookup(state);
-    const redirected = await checkDomain(parsed.redirect, ip, resolver, state, depth + 1);
+    let redirectTarget: string;
+    try {
+      redirectTarget = await expandDomainSpec(parsed.redirect, domain, resolver, state, macros);
+    } catch (error) {
+      if (error instanceof MacroError) {
+        return {
+          result: 'permerror',
+          record,
+          explanation: `The macro in redirect=${parsed.redirect} could not be expanded: ${error.message}.`,
+        };
+      }
+      throw error;
+    }
+    const redirected = await checkDomain(redirectTarget, ip, resolver, state, depth + 1, macros);
     if (redirected.result === 'none') {
       return {
         result: 'permerror',
         record,
-        explanation: `${domain} redirects to ${parsed.redirect}, which publishes no SPF record.`,
+        explanation: `${domain} redirects to ${redirectTarget}, which publishes no SPF record.`,
       };
     }
     return {
       result: redirected.result,
       record,
       matched: redirected.matched,
-      explanation: `${domain}'s record has no matching mechanism and redirects to ${parsed.redirect}: ${redirected.explanation}`,
+      explanation: `${domain}'s record has no matching mechanism and redirects to ${redirectTarget}: ${redirected.explanation}`,
     };
   }
 
@@ -286,6 +366,16 @@ export async function evaluateSpf(options: SpfEvaluationOptions): Promise<SpfRes
   const identity: 'mailfrom' | 'helo' = sender === '' ? 'helo' : 'mailfrom';
   const domain = identity === 'helo' ? helo.toLowerCase() : senderDomain(sender);
   const state: State = { lookups: 0, voidLookups: 0 };
+  // RFC 7208 section 4.3: a sender with no local-part gets "postmaster", and %{s} shows it.
+  const effectiveSender = sender === '' ? `postmaster@${helo}` : sender;
+  const at = effectiveSender.lastIndexOf('@');
+  const macros: MacroContext = {
+    sender: effectiveSender,
+    local: at <= 0 ? 'postmaster' : effectiveSender.slice(0, at),
+    senderDomain: domain,
+    ip,
+    helo,
+  };
 
   const base = {
     domain,
@@ -314,7 +404,7 @@ export async function evaluateSpf(options: SpfEvaluationOptions): Promise<SpfRes
   }
 
   try {
-    const outcome = await checkDomain(domain, ip, options.resolver, state, 0);
+    const outcome = await checkDomain(domain, ip, options.resolver, state, 0, macros);
     return {
       ...base,
       status: outcome.result,
