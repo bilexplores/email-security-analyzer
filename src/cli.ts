@@ -110,6 +110,10 @@ function printReport(report: AnalysisReport): void {
   process.stdout.write(`IP:      ${report.senderIp ?? '(unknown)'}\n\n`);
 
   line('SPF', report.spf.status, report.spf.explanation);
+  if (report.spf.explanationText) {
+    // RFC 7208 section 6.2: say where the text came from, because it is the domain's own words.
+    process.stdout.write(`${' '.repeat(17)}${report.spf.domain} explains: ${report.spf.explanationText}\n`);
+  }
   if (report.dkim.length === 0) {
     line('DKIM', 'none', 'No DKIM-Signature header.');
   }

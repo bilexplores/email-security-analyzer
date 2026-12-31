@@ -2,7 +2,7 @@ import type { Resolver } from '../dns/resolver.js';
 import { DnsTemporaryError } from '../dns/resolver.js';
 import type { SpfResult, SpfStatus } from '../types.js';
 import { ipInNetwork, isIpv4, isIpv6 } from './ip.js';
-import { expandMacros, hasMacro, MacroError } from './macro.js';
+import { expandExplanation, expandMacros, hasMacro, MacroError } from './macro.js';
 import {
   parseSpfRecord,
   selectSpfRecord,
@@ -35,6 +35,10 @@ interface DomainOutcome {
   record?: string;
   matched?: string;
   explanation: string;
+  /** The exp= domain spec of the record that produced a fail. */
+  exp?: string;
+  /** The domain whose record produced the result, which is what %{d} means in its exp= text. */
+  failingDomain?: string;
 }
 
 interface MechanismOutcome {
@@ -60,6 +64,8 @@ export interface SpfEvaluationOptions {
   /** HELO/EHLO name, used when the sender is null. */
   helo: string;
   resolver: Resolver;
+  /** Evaluation time, used by the t macro in exp= text. Defaults to now. */
+  now?: Date;
 }
 
 function countLookup(state: State): void {
@@ -114,6 +120,32 @@ async function validatedDomainName(
   }
   if (validated.length === 0) return undefined;
   return validated.find((name) => name === domain) ?? validated.find((name) => name.endsWith(`.${domain}`)) ?? validated[0];
+}
+
+/**
+ * Fetch the domain's own explanation for a fail (RFC 7208 section 6.2). Any DNS error, a missing
+ * record, more than one record or a syntax error means "as if no exp modifier was given", so this
+ * returns undefined rather than failing the check.
+ */
+async function fetchExplanation(
+  expSpec: string,
+  domain: string,
+  macros: MacroContext,
+  resolver: Resolver,
+  now: Date,
+): Promise<string | undefined> {
+  const state: State = { lookups: 0, voidLookups: 0 };
+  try {
+    const target = await expandDomainSpec(expSpec, domain, resolver, state, macros);
+    const records = await resolver.txt(target);
+    if (records.length !== 1) return undefined;
+    const text = expandExplanation(records[0].join(''), { ...macros, domain }, { clientIp: macros.ip, now });
+    // RFC 7208 section 6.2: the explanation has to be US-ASCII.
+    const ascii = text.replace(/[^\x20-\x7E]/g, '').trim();
+    return ascii === '' ? undefined : ascii;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Expand a domain spec, resolving %{p} only when the spec asks for it. */
@@ -317,6 +349,7 @@ async function checkDomain(
       record,
       matched: mechanism.raw,
       explanation: `${ip} matched "${mechanism.raw}" in ${domain}'s SPF record${note}, so the result is ${status}.`,
+      ...(status === 'fail' && parsed.exp ? { exp: parsed.exp, failingDomain: domain } : {}),
     };
   }
 
@@ -348,6 +381,8 @@ async function checkDomain(
       record,
       matched: redirected.matched,
       explanation: `${domain}'s record has no matching mechanism and redirects to ${redirectTarget}: ${redirected.explanation}`,
+      exp: redirected.exp,
+      failingDomain: redirected.failingDomain,
     };
   }
 
@@ -405,6 +440,10 @@ export async function evaluateSpf(options: SpfEvaluationOptions): Promise<SpfRes
 
   try {
     const outcome = await checkDomain(domain, ip, options.resolver, state, 0, macros);
+    const explanationText =
+      outcome.result === 'fail' && outcome.exp
+        ? await fetchExplanation(outcome.exp, outcome.failingDomain ?? domain, macros, options.resolver, options.now ?? new Date())
+        : undefined;
     return {
       ...base,
       status: outcome.result,
@@ -412,6 +451,7 @@ export async function evaluateSpf(options: SpfEvaluationOptions): Promise<SpfRes
       matchedMechanism: outcome.matched,
       dnsLookups: state.lookups,
       explanation: outcome.explanation,
+      ...(explanationText ? { explanationText } : {}),
     };
   } catch (error) {
     if (error instanceof SpfLimitError) {

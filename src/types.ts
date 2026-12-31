@@ -30,6 +30,8 @@ export interface SpfResult {
   matchedMechanism?: string;
   dnsLookups: number;
   explanation: string;
+  /** The text published in the domain's exp= record, when the result is a fail and it has one. */
+  explanationText?: string;
   errors: string[];
 }
 

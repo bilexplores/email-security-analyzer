@@ -33,6 +33,17 @@ export interface MacroValues {
   validatedDomain?: string;
 }
 
+/**
+ * The extra values the exp= text may use (RFC 7208 section 7.2): the client IP as a person would
+ * write it, the receiving host and the time of the check. They are not legal in a domain spec.
+ */
+export interface ExplainContext {
+  clientIp: string;
+  /** The name of the receiving host, or "unknown" when the checker does not know it. */
+  receiver?: string;
+  now: Date;
+}
+
 const UNRESERVED = /[A-Za-z0-9\-._~]/;
 const MAX_DOMAIN_LENGTH = 253;
 
@@ -79,7 +90,7 @@ function truncateDomain(value: string): string {
   return labels.join('.');
 }
 
-function expandOne(body: string, values: MacroValues): string {
+function expandOne(body: string, values: MacroValues, explain?: ExplainContext): string {
   const match = /^([A-Za-z])(\d*)(r?)([.\-+,/_=]*)$/.exec(body);
   if (!match) {
     throw new MacroError(`"${body}" is not a macro letter followed by transformers and delimiters`);
@@ -117,7 +128,11 @@ function expandOne(body: string, values: MacroValues): string {
     case 'c':
     case 'r':
     case 't':
-      throw new MacroError(`%{${letter}} is only allowed in exp= text, not in a domain spec`);
+      if (!explain) throw new MacroError(`%{${letter}} is only allowed in exp= text, not in a domain spec`);
+      if (letter === 'c') value = explain.clientIp;
+      else if (letter === 'r') value = explain.receiver ?? 'unknown';
+      else value = String(Math.floor(explain.now.getTime() / 1000));
+      break;
     default:
       throw new MacroError(`%{${letterAsWritten}} is not an SPF macro`);
   }
@@ -126,8 +141,11 @@ function expandOne(body: string, values: MacroValues): string {
   return uppercase ? urlEscape(expanded) : expanded;
 }
 
-/** Expand every macro in a domain spec. Throws MacroError for anything RFC 7208 calls a permerror. */
-export function expandMacros(spec: string, values: MacroValues): string {
+/**
+ * Expand every macro in a string. Throws MacroError for anything RFC 7208 calls a permerror.
+ * Domain truncation is applied only when the result is used as a domain name.
+ */
+function expandAll(spec: string, values: MacroValues, explain?: ExplainContext): string {
   let out = '';
   for (let i = 0; i < spec.length; i++) {
     const character = spec[i];
@@ -156,10 +174,20 @@ export function expandMacros(spec: string, values: MacroValues): string {
     }
     const close = spec.indexOf('}', i + 2);
     if (close === -1) throw new MacroError('a macro is missing its closing "}"');
-    out += expandOne(spec.slice(i + 2, close), values);
+    out += expandOne(spec.slice(i + 2, close), values, explain);
     i = close;
   }
-  return truncateDomain(out);
+  return out;
+}
+
+/** Expand a domain spec, including the 253-character truncation RFC 7208 section 7.3 requires. */
+export function expandMacros(spec: string, values: MacroValues, explain?: ExplainContext): string {
+  return truncateDomain(expandAll(spec, values, explain));
+}
+
+/** Expand exp= explanation text, which is a message rather than a domain name. */
+export function expandExplanation(text: string, values: MacroValues, explain?: ExplainContext): string {
+  return expandAll(text, values, explain);
 }
 
 /** True when a domain spec contains a macro, so callers can skip the work when it cannot. */

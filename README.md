@@ -12,7 +12,7 @@ It is a command line tool and a small library. TypeScript, no runtime dependenci
 
 | Check | What is actually evaluated |
 | --- | --- |
-| SPF | Fetches the sender domain's SPF record and evaluates it for the client IP: `ip4`, `ip6`, `a`, `mx`, `ptr`, `exists`, `include`, `redirect`, qualifiers, CIDR lengths, the 10-lookup limit and the 2-void-lookup limit. Macros (`%{d}`, `%{ir}`, `%{l1r-}` and the rest of RFC 7208 section 7) are expanded before every domain lookup, including `%{p}` and the uppercase URL-escaped form. |
+| SPF | Fetches the sender domain's SPF record and evaluates it for the client IP: `ip4`, `ip6`, `a`, `mx`, `ptr`, `exists`, `include`, `redirect`, qualifiers, CIDR lengths, the 10-lookup limit and the 2-void-lookup limit. Macros (`%{d}`, `%{ir}`, `%{l1r-}` and the rest of RFC 7208 section 7) are expanded before every domain lookup, including `%{p}` and the uppercase URL-escaped form. On a fail, the domain's own `exp=` explanation is fetched and expanded too. |
 | DKIM | Parses every `DKIM-Signature` header, canonicalises the body (simple or relaxed), compares the body hash, rebuilds the signed header set from the `h=` list and verifies the RSA or Ed25519 signature against the key published at `selector._domainkey.domain`. A signature whose `x=` expiration has passed is reported as a failure even when the cryptography checks out, and `t=` and `x=` are reported in the result. |
 | DMARC | Fetches `_dmarc.<from-domain>`, falls back to the organizational domain, applies `p=`, `sp=`, `pct=`, `adkim=`, `aspf=`, and reports whether SPF or DKIM aligned with the domain a person sees in the From line. |
 | S/MIME | Finds the signed part, parses the PKCS#7 SignedData itself, checks the message digest in the signed attributes, verifies the signature over the signed attributes, builds the certificate chain and checks whether it reaches a root in the trust store. |
@@ -79,6 +79,14 @@ The report is printed either way; only the exit status changes. The order is
 `trusted` < `unverified` < `suspicious`, so `--require unverified` still rejects a message that
 failed the domain's own policy but accepts one that could not be checked at all.
 
+When a message fails SPF and the domain publishes an `exp=` record, the report quotes it and says
+whose words they are, because that text comes from the domain rather than from this tool:
+
+```
+SPF     fail     203.0.113.10 matched "-all" in explain.example's SPF record, so the result is fail.
+                 explain.example explains: Mail from explain.example should only be sent by its own servers.
+```
+
 SPF is about the SMTP envelope, and the envelope is not part of the message. If the message has
 no `Return-Path` header and you do not pass `--sender`, email-security-analyzer says SPF could not be evaluated
 instead of guessing from the From line.
@@ -113,8 +121,10 @@ a DNS-over-HTTPS client, or your own fixtures.
 ## What it does not do
 
 - No ARC, no BIMI, no MTA-STS, no TLS-RPT, no DMARC aggregate or forensic report parsing.
-- The `exp=` explanation is not fetched, so the `c`, `r` and `t` macros, which RFC 7208 allows
-  only in that text, are reported as a permanent error if a record uses them in a domain spec.
+- The `exp=` explanation is fetched and shown when the result is a fail, but a check never fails
+  because of it: a missing, doubled or malformed explanation is treated as if the record had none,
+  as RFC 7208 section 6.2 requires. The `c`, `r` and `t` macros are legal only in that text, so a
+  domain spec that uses them is reported as a permanent error.
 - DMARC alignment uses a fixed list of common multi-label public suffixes, not the full Public
   Suffix List. An unusual public suffix not in the list is treated as a registrable domain.
 - No DNSSEC validation. Answers are whatever the resolver returns.
