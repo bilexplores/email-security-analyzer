@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FIXTURES } from './helpers.js';
@@ -85,4 +86,11 @@ test('--require rejects a verdict that is not a verdict', () => {
   );
   assert.equal(run.status, 2);
   assert.match(run.stderr, /--require expects one of trusted, unverified, suspicious/);
+});
+
+test('--version reports the version in the package manifest', () => {
+  const manifest = JSON.parse(readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')) as { version: string };
+  const run = spawnSync(process.execPath, [cli, '--version'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), manifest.version);
 });

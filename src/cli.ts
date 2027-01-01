@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { analyzeEmail } from './analyze.js';
 import { FixtureResolver, type FixtureData } from './dns/resolver.js';
 import type { AnalysisReport, Verdict } from './types.js';
+
+// Read from the package manifest rather than repeating the number, so --version cannot drift.
+const { version: VERSION } = createRequire(import.meta.url)('../../package.json') as { version: string };
 
 const USAGE = `email-security-analyzer - check an email's authentication and signature
 
@@ -78,7 +82,7 @@ function parseArgs(argv: string[]): CliOptions {
         process.exit(0);
         break;
       case '--version':
-        process.stdout.write('0.1.0\n');
+        process.stdout.write(`${VERSION}\n`);
         process.exit(0);
         break;
       default:
