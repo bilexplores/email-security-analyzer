@@ -68,15 +68,25 @@ function pickSignerCertificate(certificates: X509Certificate[], signerInfo: Sign
   return undefined;
 }
 
-interface ChainResult {
+export interface ChainResult {
   chain: X509Certificate[];
   complete: boolean;
   trusted: boolean;
   errors: string[];
 }
 
-/** Walk from the signer certificate up through the certificates included in the message. */
-function buildChain(leaf: X509Certificate, certificates: X509Certificate[], now: Date): ChainResult {
+function describe(cert: X509Certificate): string {
+  return cert.subject.replace(/\n/g, ', ');
+}
+
+/**
+ * Walk from the signer certificate up through the certificates included in the message.
+ *
+ * An issuer has to be a CA: RFC 5280 section 6.1 only lets a certificate with basicConstraints
+ * cA set issue another one, so a certificate that merely chains to a root must not be allowed to
+ * sign something else on its way there.
+ */
+export function buildChain(leaf: X509Certificate, certificates: X509Certificate[], now: Date): ChainResult {
   const chain: X509Certificate[] = [leaf];
   const errors: string[] = [];
   let current = leaf;
@@ -93,6 +103,12 @@ function buildChain(leaf: X509Certificate, certificates: X509Certificate[], now:
       certificates.find((candidate) => candidate.fingerprint256 !== current.fingerprint256 && candidate.subject === current.issuer && safeCheckIssued(current, candidate)) ??
       undefined;
     if (issuer) {
+      if (!issuer.ca) {
+        errors.push(
+          `"${describe(issuer)}" is not a CA certificate (basicConstraints cA is not true), so it cannot have issued "${describe(current)}".`,
+        );
+        break;
+      }
       chain.push(issuer);
       if (isSystemRoot(issuer)) {
         complete = true;

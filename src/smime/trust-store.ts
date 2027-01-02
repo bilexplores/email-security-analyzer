@@ -33,7 +33,7 @@ export function isSystemRoot(cert: X509Certificate): boolean {
 /** Find a certificate in the system store that signed `cert`. */
 export function findSystemIssuer(cert: X509Certificate): X509Certificate | undefined {
   const { certs } = systemRoots();
-  return certs.find((candidate) => candidate.subject === cert.issuer && safeCheckIssued(cert, candidate));
+  return certs.find((candidate) => candidate.ca && candidate.subject === cert.issuer && safeCheckIssued(cert, candidate));
 }
 
 export function safeCheckIssued(cert: X509Certificate, issuer: X509Certificate): boolean {

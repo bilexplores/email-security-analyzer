@@ -27,5 +27,5 @@ export { parseSpfRecord, selectSpfRecord, type SpfRecord, type Mechanism } from 
 export { verifyDkim, type DkimOptions } from './dkim/verify.js';
 export { evaluateDmarc, type DmarcEvaluationOptions } from './dmarc/evaluate.js';
 export { parseDmarcRecord, type DmarcRecord } from './dmarc/record.js';
-export { verifySmime, type SmimeOptions } from './smime/verify.js';
+export { verifySmime, buildChain, type ChainResult, type SmimeOptions } from './smime/verify.js';
 export { canonicalizeBodyRelaxed, canonicalizeBodySimple, canonicalizeHeaderRelaxed, canonicalizeHeaderSimple } from './dkim/canonicalize.js';

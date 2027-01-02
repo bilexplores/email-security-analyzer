@@ -9,3 +9,4 @@ One line per day: date, commit subject, and why it was worth doing.
 - 2026-12-30 feat(spf): expand RFC 7208 macros in domain specs — records using %{d} or %{ir} were rejected as a permanent error, so real policies could not be evaluated.
 - 2026-12-31 feat(spf): fetch and expand the domain's exp= explanation on a fail — the tool had the reason for a rejection available and threw it away.
 - 2027-01-01 fix(cli): read --version from the package manifest — the number was hard-coded and would have lied at the first release bump.
+- 2027-01-02 fix(smime): require every issuer in the chain to be a CA — an end-entity certificate that chained to a root was accepted as an issuer, which RFC 5280 forbids.
